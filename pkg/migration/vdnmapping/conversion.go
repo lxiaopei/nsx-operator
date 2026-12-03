@@ -57,10 +57,10 @@ type Converter struct {
 // Reconcile reuses a compatible tagged setting, or plans and converts exactly
 // one physical DVPG. An empty PortSettingPath means the operation is pending.
 func (c *Converter) Reconcile(ctx context.Context, conversion DVPGConversion) (ConversionResult, error) {
-	return c.reconcile(ctx, conversion, "")
+	return c.reconcile(ctx, conversion, "", nil)
 }
 
-func (c *Converter) reconcile(ctx context.Context, conversion DVPGConversion, linkedPath string) (ConversionResult, error) {
+func (c *Converter) reconcile(ctx context.Context, conversion DVPGConversion, linkedPath string, checkpoint WorkflowCheckpoint) (ConversionResult, error) {
 	if c.Workflows == nil || c.PortSettings == nil {
 		return ConversionResult{}, fmt.Errorf("DVPG conversion requires NSX workflow and PortSetting clients")
 	}
@@ -73,7 +73,7 @@ func (c *Converter) reconcile(ctx context.Context, conversion DVPGConversion, li
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.reconcileSingle(ctx, conversion, linkedPath, tag, true)
+	return c.reconcileSingle(ctx, conversion, linkedPath, tag, true, checkpoint)
 }
 
 var errUnconvertedDVPG = errors.New("DVPG has no existing conversion")
@@ -81,7 +81,7 @@ var errUnconvertedDVPG = errors.New("DVPG has no existing conversion")
 // reconcileSingle also detects and resumes workflows created before batching.
 // The caller holds mu. With create=false, errUnconvertedDVPG indicates that
 // the DVPG has neither a reusable setting nor an existing workflow.
-func (c *Converter) reconcileSingle(ctx context.Context, conversion DVPGConversion, linkedPath string, tag model.Tag, create bool) (ConversionResult, error) {
+func (c *Converter) reconcileSingle(ctx context.Context, conversion DVPGConversion, linkedPath string, tag model.Tag, create bool, checkpoint WorkflowCheckpoint) (ConversionResult, error) {
 	if err := ctx.Err(); err != nil {
 		return ConversionResult{}, err
 	}
@@ -109,6 +109,12 @@ func (c *Converter) reconcileSingle(ctx context.Context, conversion DVPGConversi
 	}
 
 	result.WorkflowID = id
+	if checkpoint != nil {
+		persisted, err := checkpoint(id)
+		if err != nil || !persisted {
+			return result, err
+		}
+	}
 	request := conversion.Workflow
 	request.Id = &id
 	request.AutoCommit = ptr.To(false)
@@ -188,6 +194,9 @@ func (c *Converter) advanceWorkflow(ctx context.Context, request, workflow model
 			return nil, fmt.Errorf("NSX workflow %s completed PLAN without a revision and conversion payload", id)
 		}
 		request.DesiredState = ptr.To(nsxworkflow.DesiredStateConversion)
+		// The saved spec was checked against the approved inputs. Carry any
+		// NSX defaults forward with the same revision and plan payload.
+		request.DvpgSpec = workflow.DvpgSpec
 		request.Revision = workflow.Revision
 		request.ConversionPayload = workflow.ConversionPayload
 		return nil, c.Workflows.Put(ctx, request)

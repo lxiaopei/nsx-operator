@@ -415,7 +415,7 @@ bounds, unknown VDNs and conflicts between batches, belong to the concrete
 handlers, which have not shipped.
 
 `status.nsxWorkflows` is a map list keyed by `vdnName`, retaining the exact
-`workflowID` for recovery. This branch reports `InfraTransitionComplete` and the
+`workflowIDs` for recovery. This branch reports `InfraTransitionComplete` and the
 matching condition for infrastructure execution, and `Completed` for Namespace
 execution. Infrastructure finalization reports `Finalized`; Namespace commit
 reports `Committed`.
@@ -506,8 +506,9 @@ before execution as the race backstop. This is not a durable global lock.
 
 The webhook requires a new transition to start with Evaluate. Unchanged Execute,
 Rollback, Commit and Finalize requests remain retryable. Namespace Rollback may
-be requested only for a current checkpointed Execute before the irreversible
-Commit boundary. Inputs reopen only after successful whole-batch Rollback. The
+be requested after a checkpointed Execute, including while Commit is queued or
+in preflight. A persisted irreversible Commit checkpoint closes Rollback.
+Inputs reopen after successful whole-batch Rollback. The
 transition webhook rejects deletion while an action is unresolved and performs a
 best-effort cross-CR Execute check. Namespace lifecycle protection is described
 below. Workload admission has a separate fail-closed baseline, while its controller
@@ -635,6 +636,18 @@ verifies reusable backing after Commit or rediscovers backing after Rollback.
 WBS 1.4.5 checks live source and staging reservations for the owning batch
 before its provider switch. Net Operator continues staging eligible source
 addresses during coexistence.
+
+During mapping preparation, Namespace Execute reads the immutable approved
+VDN plan from VCFA using the transition UID and the preceding Evaluate
+generation. VCFA must return the same approved snapshot on every retry.
+Execute records NSX handles per VDN in `status.nsxWorkflows` before submitting
+workflows and reads NSX workflow status to recover their progress.
+The `VDNPlanCheckpoint` condition records mapping readiness for the Execute
+generation. Commit accepts an empty workflow list when this condition proves
+that mapping preparation completed. Commit and Rollback process each distinct
+owned handle once. Rollback verifies source restoration and target detachment
+before reconciling the recorded workflows and cleaning up owned mappings and
+shares.
 
 Admission webhooks validate requests before Kubernetes accepts them: the
 transition and namespace lifecycle guards are wired for WBS 1.1.4. The workload

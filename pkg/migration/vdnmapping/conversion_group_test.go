@@ -6,6 +6,7 @@ package vdnmapping
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -89,7 +90,14 @@ func TestBatchPreparerDeduplicatesAndAttributesUnorderedResults(t *testing.T) {
 	workflows := &groupWorkflows{current: map[string]model.DvpgToSubnetWorkflow{}}
 	preparer := Preparer{Publisher: publisher, Converter: &Converter{Workflows: workflows, PortSettings: settings}}
 
-	first, err := preparer.ReconcileBatch(ctx, "transition", plans)
+	checkpointed, err := preparer.ReconcileBatchWithCheckpoint(ctx, "transition", plans, func(string) (bool, error) {
+		return false, nil
+	})
+	require.NoError(t, err)
+	require.Empty(t, workflows.puts, "the workflow identity must be persisted before PLAN")
+	first, err := preparer.ReconcileBatchWithCheckpoint(ctx, "transition", plans, func(id string) (bool, error) {
+		return id == checkpointed["vdn-a"].WorkflowIDs[a.PortGroupID], nil
+	})
 	require.NoError(t, err)
 	id := first["vdn-a"].WorkflowIDs[a.PortGroupID]
 	require.NotEmpty(t, id)
@@ -105,6 +113,10 @@ func TestBatchPreparerDeduplicatesAndAttributesUnorderedResults(t *testing.T) {
 	planned := workflows.current[id]
 	planned.Revision = ptr.To(int64(2))
 	planned.ConversionPayload = &model.OrgRoot{}
+	planned.DvpgSpec = slices.Clone(planned.DvpgSpec)
+	configuration := *planned.DvpgSpec[0].SubnetConfig
+	configuration.AccessMode = ptr.To(model.DvpgToSubnetConfig_ACCESS_MODE_L2_ONLY)
+	planned.DvpgSpec[0].SubnetConfig = &configuration
 	planned.WorkflowState = &model.DvpgToSubnetWorkflowState{Status: ptr.To("SUCCESS")}
 	workflows.current[id] = planned
 	plans[0], plans[1] = plans[1], plans[0]
