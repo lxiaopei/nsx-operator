@@ -142,6 +142,8 @@ func TestMigrationRBACProvidesRequiredInventoryAccess(t *testing.T) {
 		}
 	}
 	sourcePermissions := map[string]map[string]bool{}
+	corePermissions := map[string][]string{}
+	stagingPermissions := map[string][]string{}
 	statusPatches := false
 	stagingShare := false
 	for _, rule := range role.Rules {
@@ -151,8 +153,17 @@ func TestMigrationRBACProvidesRequiredInventoryAccess(t *testing.T) {
 			require.Equal(t, []string{"vmware-system-net-staging"}, rule.ResourceNames)
 			require.ElementsMatch(t, []string{"get", "patch"}, rule.Verbs)
 		}
-		require.NotContains(t, rule.Resources, "vpcnetworkconfigurations")
 		for _, group := range rule.APIGroups {
+			if group == "crd.nsx.vmware.com" {
+				for _, resource := range rule.Resources {
+					stagingPermissions[resource] = append(stagingPermissions[resource], rule.Verbs...)
+				}
+			}
+			if group == "" {
+				for _, resource := range rule.Resources {
+					corePermissions[resource] = append(corePermissions[resource], rule.Verbs...)
+				}
+			}
 			if group == "netoperator.vmware.com" {
 				for _, resource := range rule.Resources {
 					if sourcePermissions[resource] == nil {
@@ -175,7 +186,9 @@ func TestMigrationRBACProvidesRequiredInventoryAccess(t *testing.T) {
 		}
 	}
 	expectedSourcePermissions := map[string][]string{
+		"ipaddressallocations":          {"list"},
 		"networks":                      {"get", "list"},
+		"networkinterfaces":             {"list"},
 		"vdnsubnetlinks":                {"create", "get", "list"},
 		"vspheredistributednetworks":    {"get", "list"},
 		"ippools":                       {"get", "list"},
@@ -199,4 +212,13 @@ func TestMigrationRBACProvidesRequiredInventoryAccess(t *testing.T) {
 	}
 	require.True(t, statusPatches)
 	require.True(t, stagingShare)
+	require.Equal(t, []string{"get"}, corePermissions["namespaces"])
+	require.Equal(t, []string{"list"}, corePermissions["services"])
+	require.Equal(t, []string{"list"}, corePermissions["pods"])
+	require.Equal(t, map[string][]string{
+		"ipaddressallocations":     {"get"},
+		"subnetipreservations":     {"get"},
+		"subnets":                  {"get"},
+		"vpcnetworkconfigurations": {"get"},
+	}, stagingPermissions)
 }
